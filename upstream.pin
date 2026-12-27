@@ -3,7 +3,7 @@
   "ssh": "git@github.com:storytold/soundcraft.git",
   "https": "https://github.com/storytold/soundcraft.git",
   "ref": "main",
-  "commit": "768c0f972d6fce82224eb8db001094868a0c321a",
+  "commit": "34efd68e1303de4ca0e57241e0f65489fd5b69e0",
   "strategy": "shallow-fetch-pinned-commit",
   "note": "上游代码不入库。改这个 commit 并跑 node scripts/fetch-upstream.mjs 即可同步；务必用完整 SHA，保证可复现。"
 }

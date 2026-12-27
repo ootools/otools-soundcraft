@@ -1,19 +1,8 @@
-// 把 shell/i18n/zh-CN.tsv 生成为上游 localization 的简体中文语言包补丁
-// shell/patches/soundcraft-zh-cn.patch（给上游 localization.rs 加 Chinese 变体 + zh-CN 表）。
-//
-// 背景：上游 soundcraft 自 2026-11 起自带 localization 模块（crates/ui-egui/src/localization.rs，
-// English + pt-BR 静态表，字符串原样包裹在 crate::localization::text / localized_format! 里），
-// 插件旧的自研 i18n 补丁（tr() 包裹）已弃用。这里只做「给上游加一门语言」：
-//
-//   1. 读 shell/i18n/zh-CN.tsv（英文 <Tab> 译文 [Tab> 上下文]，上下文列已随旧机制废弃，忽略）；
-//   2. 生成 crates/ui-egui/locales/zh-CN/mod.rs（与 pt-BR 同构：translate() match + 空 ERROR_TEMPLATES）；
-//   3. 对 crates/ui-egui/src/localization.rs 做 8 处定点修改（见 EDITS）；
-//   4. 在 upstream/ 里用 git 生成补丁写入 shell/patches/soundcraft-zh-cn.patch，然后还原 upstream/。
-//
-// 改完 TSV 跑 `node scripts/gen-i18n.mjs`，再 `node scripts/fetch-upstream.mjs --force` 重放全部补丁。
-// 上游同步后若 localization.rs 锚点漂移，本脚本会直接报错 —— 按 EDITS 里的锚点重新对位。
-import { copyFileSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { execFileSync } from "node:child_process";
+// 用本地 TSV 补全上游 zh-Hans：本地译文优先，新词走上游，最后回落英文。
+// 只读取 pin 对应的 Git 对象，不修改 upstream/、它的索引或已重放的补丁。
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { execFileSync, spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -21,8 +10,8 @@ const root = join(dirname(fileURLToPath(import.meta.url)), "..");
 const src = join(root, "shell", "i18n", "zh-CN.tsv");
 const patchOut = join(root, "shell", "patches", "soundcraft-zh-cn.patch");
 const upstream = join(root, "upstream");
-const locRs = join(upstream, "crates", "ui-egui", "src", "localization.rs");
-const zhMod = join(upstream, "crates", "ui-egui", "locales", "zh-CN", "mod.rs");
+const locRs = "crates/ui-egui/src/localization.rs";
+const zhMod = "crates/ui-egui/locales/zh-CN/mod.rs";
 
 // TSV → 条目。一行两列（英文 <Tab> 译文）或三列（第三列旧上下文机制遗留，忽略）。
 const seen = new Map();
@@ -66,73 +55,46 @@ const zhModule = [
   "",
 ].join("\n");
 
-// localization.rs 的定点修改：锚点在上游漂移时立刻报错，而不是静默打出错误补丁。
-const EDITS = [
-  {
-    from: 'mod pt_br;\n',
-    to: 'mod pt_br;\n\n#[path = "../locales/zh-CN/mod.rs"]\nmod zh_cn;\n',
-  },
-  {
-    from: '    #[serde(rename = "pt-BR")]\n    PortugueseBrazil,\n}',
-    to: '    #[serde(rename = "pt-BR")]\n    PortugueseBrazil,\n    #[serde(rename = "zh-CN")]\n    Chinese,\n}',
-  },
-  {
-    from: 'pub const ALL: [Self; 2] = [Self::English, Self::PortugueseBrazil];',
-    to: 'pub const ALL: [Self; 3] = [Self::English, Self::PortugueseBrazil, Self::Chinese];',
-  },
-  {
-    from: '            Self::PortugueseBrazil => "pt-BR",',
-    to: '            Self::PortugueseBrazil => "pt-BR",\n            Self::Chinese => "zh-CN",',
-  },
-  {
-    from: '            Self::PortugueseBrazil => "Portuguese (Brazil)",',
-    to: '            Self::PortugueseBrazil => "Portuguese (Brazil)",\n            Self::Chinese => "简体中文",',
-  },
-  {
-    from: '            Self::PortugueseBrazil => number.replace(\'.\', ","),',
-    to: '            Self::PortugueseBrazil => number.replace(\'.\', ","),\n            Self::Chinese => number.to_owned(),',
-  },
-  {
-    from: '            Self::PortugueseBrazil => pt_br::translate(source).unwrap_or(source),',
-    to: '            Self::PortugueseBrazil => pt_br::translate(source).unwrap_or(source),\n            Self::Chinese => zh_cn::translate(source).unwrap_or(source),',
-  },
-  {
-    from: '        Language::PortugueseBrazil => pt_br::ERROR_TEMPLATES,',
-    to: '        Language::PortugueseBrazil => pt_br::ERROR_TEMPLATES,\n        Language::Chinese => zh_cn::ERROR_TEMPLATES,',
-  },
+// 不添加枚举变体。兼容 shell/src/i18n.rs 的旧名字和已保存的 zh-CN 设置。
+const edits = [
+  ['mod zh_hans;', 'mod zh_hans;\n#[path = "../locales/zh-CN/mod.rs"]\nmod zh_cn;'],
+  ['#[serde(rename = "zh-Hans")]', '#[serde(rename = "zh-Hans", alias = "zh-CN")]'],
+  ['impl Language {', `impl Language {
+    #[allow(non_upper_case_globals)]
+    pub const Chinese: Self = Self::SimplifiedChinese;
+`],
+  ['pub fn parse(tag: &str) -> Option<Self> {', `pub fn parse(tag: &str) -> Option<Self> {
+        if tag.trim().eq_ignore_ascii_case("zh-CN") {
+            return Some(Self::SimplifiedChinese);
+        }`],
+  ['Self::SimplifiedChinese => zh_hans::translate(source).unwrap_or(source),',
+   'Self::SimplifiedChinese => zh_cn::translate(source).or_else(|| zh_hans::translate(source)).unwrap_or(source),'],
 ];
 
-const git = (args) => execFileSync("git", args, { cwd: upstream, encoding: "utf8" });
-
-// upstream/ 工作区带着已应用的 otools 补丁；只动本补丁涉及的两个路径，
-// 结束后原样还原，不影响工作区其余文件。
-const locOriginal = readFileSync(locRs, "utf8");
-try {
-  let loc = locOriginal;
-  for (const [i, edit] of EDITS.entries()) {
-    if (!loc.includes(edit.from)) {
-      throw new Error(`localization.rs 锚点 #${i} 找不到（上游已变动？）：${JSON.stringify(edit.from.slice(0, 60))}`);
-    }
-    if (loc.split(edit.from).length > 2) {
-      throw new Error(`localization.rs 锚点 #${i} 不唯一：${JSON.stringify(edit.from.slice(0, 60))}`);
-    }
-    loc = loc.replace(edit.from, edit.to);
-  }
-  writeFileSync(locRs, loc);
-  mkdirSync(dirname(zhMod), { recursive: true });
-  writeFileSync(zhMod, zhModule);
-
-  // 只暂存这两个路径生成补丁：HEAD 是 pinned commit，diff 即「本补丁的全部内容」。
-  git(["add", "crates/ui-egui/src/localization.rs", "crates/ui-egui/locales/zh-CN/mod.rs"]);
-  const patch = git(["diff", "--cached", "--", "crates/ui-egui/src/localization.rs", "crates/ui-egui/locales/zh-CN/mod.rs"]);
-  if (!patch.includes("zh-CN/mod.rs") || !patch.includes("Chinese")) {
-    throw new Error("生成的补丁缺 zh-CN 内容，拒绝写入");
-  }
-  writeFileSync(patchOut, patch);
-} finally {
-  git(["reset", "-q", "crates/ui-egui/src/localization.rs", "crates/ui-egui/locales/zh-CN/mod.rs"]);
-  writeFileSync(locRs, locOriginal);
-  rmSync(join(upstream, "crates", "ui-egui", "locales", "zh-CN"), { recursive: true, force: true });
+const pin = JSON.parse(readFileSync(join(root, "upstream.pin"), "utf8"));
+if (!/^[0-9a-f]{40}$/.test(pin.commit)) throw new Error("无效的 upstream.pin");
+const original = execFileSync("git", ["show", `${pin.commit}:${locRs}`], { cwd: upstream, encoding: "utf8" });
+let updated = original;
+for (const [from, to] of edits) {
+  if (updated.split(from).length !== 2) throw new Error(`localization.rs 锚点缺失或不唯一：${from}`);
+  updated = updated.replace(from, to);
 }
 
+// 在独立临时目录比较两棵只含目标文件的小树；diff --no-index 有差异时返回 1。
+const temp = mkdtempSync(join(tmpdir(), "soundcraft-i18n-"));
+try {
+  for (const [file, contents] of [[`a/${locRs}`, original], [`b/${locRs}`, updated], [`b/${zhMod}`, zhModule]]) {
+    const path = join(temp, file);
+    mkdirSync(dirname(path), { recursive: true });
+    writeFileSync(path, contents);
+  }
+  const diff = spawnSync("git", ["-c", "core.autocrlf=false", "diff", "--no-index", "--no-prefix", "--no-color", "--", "a", "b"],
+    { cwd: temp, encoding: "utf8" });
+  if (diff.status !== 1 || !diff.stdout.includes(`+++ b/${zhMod}`) || !diff.stdout.includes(`+++ b/${locRs}`)) {
+    throw new Error(`生成 zh-CN 补丁失败：${diff.error ?? diff.stderr}`);
+  }
+  writeFileSync(patchOut, diff.stdout.replace(`diff --git b/${zhMod} b/`, `diff --git a/${zhMod} b/`));
+} finally {
+  rmSync(temp, { recursive: true, force: true });
+}
 console.log(`gen-i18n: ${rows.length} entries -> ${patchOut}`);

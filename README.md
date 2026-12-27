@@ -69,15 +69,15 @@ About 面板里的 Discord 链接由补丁移除；`web.rs` 的 `logic()` 另外
 
 上游 2026-11 起自带 `localization` 模块（`crates/ui-egui/src/localization.rs`：
 `Language` 枚举 + `locales/` 静态表，显示串原样过 `localization::text` / `localized_format!`）。
-插件给它加了一门简体中文：
+插件复用上游的简体中文（`zh-Hans`），语言菜单只显示一个简中选项：
 
 1. `shell/index.html` 的 `window.soundcraftOtools.language()` 读出宿主注入的
    `window.__OTOOLS_LOCALE__.locale`（BCP 47，如 `zh-CN`）；
 2. `shell/src/i18n.rs` 把宿主 locale 映射成上游 `Language`（`zh-*` 一律简中），
    启动写进 `app.ui.language`，之后每秒轮询一次，运行中改宿主语言下一秒生效；
 3. `shell/patches/soundcraft-zh-cn.patch`（由 `scripts/gen-i18n.mjs` 从
-   `shell/i18n/zh-CN.tsv` 生成）给上游 `Language` 加 `Chinese` 变体 + zh-CN 翻译表；
-   查不到的键原样返回英文。
+   `shell/i18n/zh-CN.tsv` 生成）保留旧 `zh-CN` 配置和 `Language::Chinese` 别名。
+   显示时先查本地译文，再查上游 `zh-Hans`，两者都没有时显示英文原文。
 
 要加翻译：编辑 `shell/i18n/zh-CN.tsv`（一行一条，`英文` + TAB + `中文`）→
 `node scripts/gen-i18n.mjs` → `node scripts/fetch-upstream.mjs --force` → 重新构建。
@@ -87,10 +87,7 @@ About 面板里的 Discord 链接由补丁移除；`web.rs` 的 `logic()` 另外
 （`command_for_path` / `ruler_id` / `mix_section_id` / `params_for` 全按 path 匹配），`label` 只用于显示。
 同理，任何被 `match` / 查表当键用的字符串（自动化模式名、播放列表名、预设名）都不能包。
 
-覆盖范围（简体中文）：`shell/i18n/zh-CN.tsv` 现有 2055 条，已覆盖上游
-`locales/pt-BR/mod.rs` 的 UI 字符串键集（不含 `ERROR_TEMPLATES`）（菜单栏、命令面板、浮动窗口、偏好设置、工具栏
-提示、状态栏消息等）。上游新增字符串未译的回落英文。引擎错误文案的翻译模板
-（`ERROR_TEMPLATES`）简中还没有，低层报错仍是英文。
+覆盖范围（简体中文）：本地 TSV 包含 2,055 条翻译；本次锁定的上游另有 191 条不重复的简中译文。
 
 ## MCP
 
@@ -146,6 +143,7 @@ node scripts/smoke-mcp.mjs ..          # 参数是各 craft 仓库的共同父�
 
 | 插件版本 | 上游标签 | 上游提交 | 打包日期 |
 | --- | --- | --- | --- |
+| 0.3.3 | main | `34efd68e1303de4ca0e57241e0f65489fd5b69e0` | 2026-12-27 |
 | 0.2.2 | v0.10.0 | `e8940766d77601942b31e62570a06c44db1ec68e` | 2026-10-21 |
 | 0.2.1 | — | `f3a19480d8cc2d7a98cda492f5464d8c54558c9f` | — |
 
@@ -188,7 +186,8 @@ pwsh -File scripts/deploy-to-otools.ps1
 URL 参数沿用上游：`?webgl` 强制 WebGL2、`?empty` 以空会话启动（默认载入演示会话）。
 
 详细约定见 [AGENTS.md](./AGENTS.md)。
-## 当前移植快照（2026-11-25）
 
-当前 `upstream.pin` 固定到 [`768c0f972d6f`](https://github.com/storytold/soundcraft/commit/768c0f972d6fce82224eb8db001094868a0c321a)。
-本次同步包含上游自 `915481be1b49` 之后的更新；插件发布版本维持不变，发布时再记录发行版本。
+## 当前移植快照（2026-12-27）
+
+插件 0.3.3 使用上游 0.21.0（`upstream.pin`：[`34efd68e1303`](https://github.com/storytold/soundcraft/commit/34efd68e1303de4ca0e57241e0f65489fd5b69e0)）。
+简体中文优先使用本地 2,055 条译文，缺失时使用上游简中译文，兼容旧语言设置。

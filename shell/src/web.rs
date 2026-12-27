@@ -9,8 +9,6 @@
 //! 3. `logic` 里吞掉社区外链，启动时跟随 OTools 的界面主题；
 //! 4. 界面语言跟随宿主（`crate::i18n`，接上游 `localization` 模块）而不是浏览器 navigator。
 
-use serde_json::json;
-
 use crate::otools::Purpose;
 
 use soundcraft_engine::{Engine, io};
@@ -68,6 +66,7 @@ pub fn start() {
                         ("otools-cjk".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/otools-cjk-subset.ttf")))),
                         ("otools-arabic".into(), std::sync::Arc::new(egui::FontData::from_static(include_bytes!("../assets/fonts/otools-arabic-subset.ttf")))),
                     ]);
+                    soundcraft_ui_egui::framework::install_headless(&cc.egui_ctx);
                     let mut app = SoundApp::new(engine, Some(player), Services::default());
                     // 界面语言：宿主语言写进 app 的语言偏好（上游每帧 enter(self.ui.language)）。
                     crate::i18n::apply_at_start(&mut app);
@@ -168,7 +167,6 @@ impl WebShell {
         // In the browser a dropped file's `path()` is only its name: read its bytes instead.
         // Audio dropped on an instrument track or a Sampler window goes to its sampler instead.
         let dropped = self.app.take_dropped_files();
-        ctx.input_mut(|i| i.raw.dropped_files.clear());
         for read in self.app.take_sample_reads() {
             let (samples, ctx) = (self.samples.clone(), ctx.clone());
             wasm_bindgen_futures::spawn_local(async move {
@@ -192,36 +190,37 @@ impl WebShell {
         }
     }
 
-    fn handle(&mut self, purpose: Purpose, name: &str, bytes: &[u8]) {
-        if matches!(purpose, Purpose::Session) && soundcraft_ui_egui::bounce::refuses_session_switch(&mut self.app) {
-            return;
-        }
+    /// Imports one file; true when it was MIDI whose tempo or meter replaced the session's.
+    fn handle(&mut self, purpose: Purpose, name: String, bytes: Vec<u8>) -> bool {
+        let _language = localization::enter(self.app.ui.language);
         let e = &mut self.app.engine;
         let at = e.session().edit.selection.start.max(0);
+        let mut tempo_replaced = false;
         let result = match purpose {
+            // Asks first when the open session has changes: the bytes wait for the answer.
             Purpose::Session => {
-                let _ = self.app.run("transport.stop", json!({}));
-                io::open_session_bytes(&mut self.app.engine, name, bytes).map(|missing| {
-                    if missing.is_empty() { format!("Opened {name}") } else { format!("Opened {name} ({} missing media)", missing.len()) }
-                })
+                soundcraft_ui_egui::dialogs::open_session_bytes(&mut self.app, name, bytes);
+                return false;
             }
             // Imports are edits: one undo step each, like the import commands.
             Purpose::Audio => {
                 let before = e.session_arc();
-                io::import_audio_bytes(e, name, bytes, None, None, at).map(|_| {
-                    e.push_undo("Import Audio", before);
-                    format!("Imported {name}")
+                io::import_audio_bytes(e, &name, &bytes, None, None, at).map(|_| {
+                    e.push_undo(localization::text("Import Audio"), before);
+                    localized_format!("Imported {name}", name = name)
                 })
             }
             Purpose::Midi => {
                 let before = e.session_arc();
-                io::import_midi_bytes(e, bytes, at, true).map(|_| {
-                    e.push_undo("Import MIDI", before);
-                    format!("Imported {name}")
+                io::import_midi_bytes(e, &bytes, at, true).map(|_| {
+                    tempo_replaced = e.session().tempo != before.tempo;
+                    e.push_undo(localization::text("Import MIDI"), before);
+                    localized_format!("Imported {name}", name = name)
                 })
             }
         };
         self.app.ui.status = result.unwrap_or_else(|err| err.to_string());
+        tempo_replaced
     }
 }
 
@@ -240,8 +239,18 @@ impl eframe::App for WebShell {
         // 下面的循环与「文件 ▸ 打开」、拖放走同一条分流逻辑。
         crate::otools::drain_delivered();
         let pending = std::mem::take(&mut *self.inbox.borrow_mut());
+        let mut tempo_replaced = false;
         for (purpose, name, bytes) in pending {
-            self.handle(purpose, &name, &bytes);
+            tempo_replaced |= self.handle(purpose, name, bytes);
+        }
+        if tempo_replaced {
+            // #1702: say so when a MIDI file's tempo or meter replaced the session's, as the desktop app does.
+            // The notice goes first, so a long file name can't push it off the status bar, and once per batch,
+            // so a later file in the same drop can't overwrite it.
+            let _language = localization::enter(self.app.ui.language);
+            // It is also announced through the status line's live region, for screen readers.
+            let notice = format!("{} {}", soundcraft_ui_egui::import::midi_tempo_replaced(), self.app.ui.status);
+            self.app.ui.say(notice);
         }
         let samples = std::mem::take(&mut *self.samples.borrow_mut());
         for (read, bytes) in samples {
@@ -258,10 +267,12 @@ impl eframe::App for WebShell {
         });
         // A prompt opened during this frame becomes a picker on the next one.
         self.take_path_prompt(ctx);
+        self.app.close_path(ctx);
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         self.app.raw_input_hook(ctx, raw);
+        self.app.before_input(ctx, raw);
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {

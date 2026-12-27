@@ -1,8 +1,8 @@
 diff --git a/crates/ui-egui/src/fonts.rs b/crates/ui-egui/src/fonts.rs
-index 514c10a..ce88ca0 100644
+index 11accaf..69487fd 100644
 --- a/crates/ui-egui/src/fonts.rs
 +++ b/crates/ui-egui/src/fonts.rs
-@@ -4,6 +4,19 @@
+@@ -6,6 +6,19 @@
  use egui::{FontData, FontDefinitions, FontFamily};
  use std::sync::Arc;
  
@@ -20,11 +20,11 @@ index 514c10a..ce88ca0 100644
 +}
 +
  /// (path, ttc index) candidates for regular and bold UI text, by platform.
+ #[cfg(not(target_arch = "wasm32"))]
  const REGULAR: &[(&str, u32)] = &[
-     ("/System/Library/Fonts/HelveticaNeue.ttc", 0),
-@@ -132,6 +145,12 @@ pub fn definitions(system_fonts: bool) -> FontDefinitions {
-             family.push("system-hangul".into());
-         }
+@@ -331,6 +344,12 @@ pub fn definitions(system_fonts: bool) -> FontDefinitions {
+     if let Some(symbols) = load(SYMBOLS, "", None, system_fonts) {
+         add_fallback(&mut fonts, "system-symbols", symbols);
      }
 +    for (name, data) in extra_fallback_fonts() {
 +        fonts.font_data.insert(name.clone(), data.clone());
