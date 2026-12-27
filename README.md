@@ -91,16 +91,14 @@ About 面板里的 Discord 链接由补丁移除；`web.rs` 的 `logic()` 另外
 
 ## MCP
 
-插件通过宿主的 **headless MCP 后端**暴露上游 `soundcraft-automation` 的 17 个工具
+插件通过宿主的 **headless MCP 后端**暴露上游 `soundcraft-automation` 的 18 个工具
 （`list_commands` / `execute` / `batch` / `inspect_session` / `bounce_mix` / `ui_*` …），
 不另写一套工具定义：
 
 - `plugin.json` 声明 `mcp.backend = "headless"` + `native.enabled = true`，`expose` 列出全部工具；
-- **注解只补上游缺的那几条**：上游 `tool_definitions()` 不带任何 `readOnlyHint` /
-  `destructiveHint`，所以 manifest 只为 4 个纯只读工具（`list_commands` /
-  `inspect_session` / `parity` / `ui_inspect`）和写文件但不改工程的 `screenshot`
-  声明注解；其余一律不写，交给宿主默认。多写会盖掉本就没有的上游语义、还会把
-  工具错误地排除出设置页的默认勾选；
+- `agent_folders` 只读查询上游允许打开与保存文件的目录，不修改访问范围。清单将它和
+  `list_commands`、`inspect_session`、`parity`、`ui_inspect` 标为只读；`screenshot` 会写文件，
+  标为非只读、非破坏性。其余工具沿用上游注解及宿主默认策略；
 - `native/` 是薄适配层（cdylib）：`__otools_mcp_tools__` 直接返回上游
   `mcp::tool_definitions()`，`__otools_mcp_call__` 走 `Server<Headless>::call_tool`；
 - 会话常驻在 dylib 内的 `OnceLock<Mutex<Server<Headless>>>`，因此

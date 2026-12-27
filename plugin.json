@@ -64,7 +64,8 @@
       "menu_invoke",
       "click",
       "drag",
-      "key"
+      "key",
+      "agent_folders"
     ],
     "resources": [
       "soundcraft://session",
@@ -78,6 +79,9 @@
         "readOnly": true
       },
       "parity": {
+        "readOnly": true
+      },
+      "agent_folders": {
         "readOnly": true
       },
       "ui_inspect": {
